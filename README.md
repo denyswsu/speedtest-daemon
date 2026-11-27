@@ -61,3 +61,7 @@ All files are in `%LOCALAPPDATA%\SpeedTray\`:
 
 1. Untick Start with Windows in the tray menu, then choose Exit. If the app is already closed, delete the `SpeedTray` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 2. Delete `%LOCALAPPDATA%\SpeedTray`.
+
+## License
+
+SpeedTray is released under the MIT License (see `LICENSE`). The Ookla Speedtest CLI is not part of this repository. SpeedTray downloads it at runtime, and it is subject to Ookla's own terms: free for personal, non-commercial use only.
