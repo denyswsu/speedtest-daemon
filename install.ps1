@@ -1,4 +1,6 @@
 # Builds SpeedTray and installs it to %LOCALAPPDATA%\SpeedTray, then starts it.
+# Run from a normal (non-admin) PowerShell, or SpeedTray itself will run elevated.
+# For the optional "Reset to 1 Gbps" button, also run setup-link-reset.ps1 once.
 # Usage (from PowerShell):  powershell -ExecutionPolicy Bypass -File install.ps1
 $ErrorActionPreference = 'Stop'
 

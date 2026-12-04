@@ -11,6 +11,9 @@ public sealed class SettingsForm : Form
     private readonly NumericUpDown _autoClose = new() { Minimum = 0, Maximum = 3600, Width = 90 };
     private readonly CheckBox _sound = new() { Text = "Play warning sound", AutoSize = true };
     private readonly CheckBox _winNotif = new() { Text = "Also send Windows notification", AutoSize = true };
+    private readonly TextBox _adapter = new() { Width = 90 };
+    private readonly NumericUpDown _expectedLink = new() { Minimum = 0, Maximum = 100000, Width = 90 };
+    private readonly CheckBox _autoReset = new() { Text = "Reset adapter automatically on link drop (cuts network ~5-10 s; off = popup with Reset button)", AutoSize = true };
     private readonly NumericUpDown _serverId = new() { Minimum = 0, Maximum = 10_000_000, Width = 90 };
 
     public SettingsForm(Config config)
@@ -34,6 +37,9 @@ public sealed class SettingsForm : Form
         _autoClose.Value = Math.Clamp(config.PopupAutoCloseSeconds, 0, 3600);
         _sound.Checked = config.PlaySound;
         _winNotif.Checked = config.WindowsNotifications;
+        _adapter.Text = config.AdapterName;
+        _expectedLink.Value = Math.Clamp(config.ExpectedLinkMbps, 0, 100000);
+        _autoReset.Checked = config.AutoResetLink;
 
         var grid = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };
         void Row(string label, Control c)
@@ -46,7 +52,9 @@ public sealed class SettingsForm : Form
         Row("Alert if upload below (Mbps, 0 = off):", _minUp);
         Row("Ookla server id (0 = auto):", _serverId);
         Row("Close slow-speed popup after (seconds, 0 = never):", _autoClose);
-        foreach (var cb in new Control[] { _everyTime, _popup, _sound, _winNotif })
+        Row("Network adapter to watch:", _adapter);
+        Row("Expected link speed (Mbps, 0 = don't watch):", _expectedLink);
+        foreach (var cb in new Control[] { _everyTime, _popup, _sound, _winNotif, _autoReset })
         {
             grid.Controls.Add(cb);
             grid.SetColumnSpan(cb, 2);
@@ -77,5 +85,8 @@ public sealed class SettingsForm : Form
         _config.PopupAutoCloseSeconds = (int)_autoClose.Value;
         _config.PlaySound = _sound.Checked;
         _config.WindowsNotifications = _winNotif.Checked;
+        _config.AdapterName = string.IsNullOrWhiteSpace(_adapter.Text) ? "Ethernet" : _adapter.Text.Trim();
+        _config.ExpectedLinkMbps = (int)_expectedLink.Value;
+        _config.AutoResetLink = _autoReset.Checked;
     }
 }

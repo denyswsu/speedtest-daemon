@@ -34,6 +34,25 @@ public sealed class Config
     /// <summary>Optional Ookla server id. 0 = automatic selection.</summary>
     public int ServerId { get; set; } = 0;
 
+    /// <summary>Network adapter (connection name, as in Get-NetAdapter) whose link speed is watched.</summary>
+    public string AdapterName { get; set; } = "Ethernet";
+
+    /// <summary>Expected negotiated link speed in Mbps. Below this the link counts as dropped. 0 = don't watch.</summary>
+    public int ExpectedLinkMbps { get; set; } = 1000;
+
+    /// <summary>
+    /// Restart the adapter automatically when the link drops (cuts the network for ~5-10 s).
+    /// Off = show a popup with a "Reset" button instead. Either way the reset needs
+    /// setup-link-reset.ps1 run once as admin.
+    /// </summary>
+    public bool AutoResetLink { get; set; } = false;
+
+    /// <summary>How often to check the link speed (seconds). Cheap: no traffic is generated.</summary>
+    public int LinkCheckSeconds { get; set; } = 30;
+
+    /// <summary>Stop auto-resetting after this many resets within an hour (cable likely broken).</summary>
+    public int MaxLinkResetsPerHour { get; set; } = 3;
+
     /// <summary>Set once the user accepted the Ookla license via the in-app prompt.</summary>
     public bool OoklaLicenseAccepted { get; set; } = false;
 
