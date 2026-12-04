@@ -33,6 +33,8 @@ public sealed class TrayApp : ApplicationContext
     private Health _lastHealth = Health.Unknown;
     private DateTime _nextTestAt;
     private readonly ToolStripMenuItem _nextItem = new("Next test: -") { Enabled = false };
+    private readonly ToolStripMenuItem _linkItem = new("Link: -") { Enabled = false };
+    private readonly LinkMonitor _link;
 
     public TrayApp(Config config)
     {
@@ -47,14 +49,17 @@ public sealed class TrayApp : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
         menu.Items.Add(_nextItem);
+        menu.Items.Add(_linkItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_runNowItem);
+        menu.Items.Add("Reset network adapter now", null, async (_, _) => await _link!.ResetAsync(manual: true));
         menu.Items.Add("Settings...", null, (_, _) => OpenSettings());
         menu.Items.Add("Open history (CSV)", null, (_, _) => OpenPath(Log.HistoryPath));
         menu.Items.Add("Open last result in browser", null, (_, _) =>
         {
             if (_last?.ResultUrl is { } u) OpenPath(u);
         });
+        menu.Items.Add("Open link events (CSV)", null, (_, _) => OpenPath(LinkMonitor.EventsPath));
         menu.Items.Add("Open data folder", null, (_, _) => OpenPath(Config.Dir));
         menu.Items.Add(_autostartItem);
         menu.Items.Add("Show test popup", null, (_, _) =>
@@ -71,6 +76,21 @@ public sealed class TrayApp : ApplicationContext
         _tray.DoubleClick += async (_, _) => await RunTestAsync();
         SetIcon("…", Color.Gray);
 
+        _link = new LinkMonitor(_config, () => _running, (t, m, i) => Notify(t, m, i));
+        _link.Changed += () => { UpdateTooltip(); RedrawIcon(); };
+        _link.Dropped += speed => Notify(
+            $"Ethernet dropped to {LinkMonitor.FormatSpeed(speed)}",
+            $"'{_config.AdapterName}' negotiated {LinkMonitor.FormatSpeed(speed)} instead of {LinkMonitor.FormatSpeed(_config.ExpectedLinkMbps)} (loose cable pair?).\n" +
+            "Reset reconnects it; the network is down for ~5-10 s.",
+            ToolTipIcon.Warning, AlertForm.Kind.Link,
+            new AlertForm.Action($"Reset to {LinkMonitor.FormatSpeed(_config.ExpectedLinkMbps)}", async () => await _link!.ResetAsync(manual: true)),
+            new AlertForm.Action("Remind in 1 h", () => _link!.Snooze(TimeSpan.FromHours(1))));
+        _link.Restored += async () =>
+        {
+            // The last speed test probably ran on the degraded link: re-test to refresh the icon.
+            if (_health != Health.Ok) await RunTestAsync();
+        };
+
         // First run: enable autostart by default (user can untick it in the menu).
         if (!File.Exists(Log.HistoryPath) && !IsAutostartEnabled())
         {
@@ -81,6 +101,12 @@ public sealed class TrayApp : ApplicationContext
         // First test after a startup delay so the network is ready after boot.
         _timer.Tick += async (_, _) =>
         {
+            if (_link.ResetInProgress)
+            {
+                // Adapter is restarting; a test now would just fail. Try again shortly.
+                ScheduleNext(TimeSpan.FromMinutes(1));
+                return;
+            }
             ScheduleNext(TimeSpan.FromMinutes(Math.Max(1, _config.IntervalMinutes)));
             await RunTestAsync();
         };
@@ -90,7 +116,7 @@ public sealed class TrayApp : ApplicationContext
 
     private async Task RunTestAsync()
     {
-        if (_running) return;
+        if (_running || _link.ResetInProgress) return;
         _running = true;
         _runNowItem.Enabled = false;
         _runNowItem.Text = "Testing...";
@@ -133,6 +159,9 @@ public sealed class TrayApp : ApplicationContext
     {
         var next = _nextTestAt.Date == DateTime.Today ? $"{_nextTestAt:HH:mm}" : $"{_nextTestAt:ddd HH:mm}";
         _nextItem.Text = $"Next test: {next}";
+        var link = _link?.Describe() ?? "";
+        _linkItem.Text = link == "" ? "Link: not watched" : link;
+        _linkItem.Visible = link != "";
 
         string text;
         if (_running)
@@ -149,6 +178,7 @@ public sealed class TrayApp : ApplicationContext
                    $"Ping {r.PingMs:F0} ms  ·  tested {r.Timestamp:HH:mm}\n" +
                    $"Next test: {next}";
         }
+        if (link != "") text += "\n" + link;
         SetTooltip(text);
     }
 
@@ -201,13 +231,14 @@ public sealed class TrayApp : ApplicationContext
                 $"↓ {r.DownloadMbps:F1} Mbps  ↑ {r.UploadMbps:F1} Mbps", ToolTipIcon.Info);
     }
 
-    private void Notify(string title, string text, ToolTipIcon icon)
+    private void Notify(string title, string text, ToolTipIcon icon,
+        AlertForm.Kind? kindOverride = null, params AlertForm.Action[] actions)
     {
         Log.Write($"notify: {title} - {text}");
 
         if (_config.ShowPopup)
         {
-            var kind = icon switch
+            var kind = kindOverride ?? icon switch
             {
                 ToolTipIcon.Error => AlertForm.Kind.Error,
                 ToolTipIcon.Warning => AlertForm.Kind.Warning,
@@ -215,8 +246,9 @@ public sealed class TrayApp : ApplicationContext
             };
             // Problems stay on screen until dismissed (unless configured); "back to normal" fades out.
             int autoClose = kind == AlertForm.Kind.Info ? 20 : _config.PopupAutoCloseSeconds;
-            var popup = AlertForm.Show(title, text, kind, autoClose);
-            popup.RunAgainClicked += async (_, _) => await RunTestAsync();
+            if (actions.Length == 0)
+                actions = new[] { new AlertForm.Action("Test again", async () => await RunTestAsync()) };
+            AlertForm.Show(title, text, kind, autoClose, actions);
         }
 
         if (_config.PlaySound)
@@ -236,6 +268,7 @@ public sealed class TrayApp : ApplicationContext
         _config.Save();
         // Restart timer with new interval (next test one full interval from now).
         ScheduleNext(TimeSpan.FromMinutes(Math.Max(1, _config.IntervalMinutes)));
+        _link.ApplyConfig();
         // Re-colour the icon against the new thresholds without popping a notification.
         if (_last is { } r && !_running) Apply(r, notify: false);
         Log.Write($"settings saved: interval={_config.IntervalMinutes} minDown={_config.MinDownloadMbps} minUp={_config.MinUploadMbps}");
@@ -266,8 +299,20 @@ public sealed class TrayApp : ApplicationContext
         return bmp.GetHicon();
     }
 
+    private string _iconText = "…";
+    private Color _iconBg = Color.Gray;
+
+    /// <summary>Re-renders the current result icon (e.g. to add/remove the link badge). No-op while the spinner runs.</summary>
+    private void RedrawIcon()
+    {
+        if (!_spinTimer.Enabled) SetIcon(_iconText, _iconBg);
+    }
+
     private void SetIcon(string text, Color bg)
     {
+        _iconText = text;
+        _iconBg = bg;
+        bool badge = _link?.Degraded == true;
         var newHandle = RenderIcon(g =>
         {
             using (var b = new SolidBrush(bg))
@@ -277,6 +322,17 @@ public sealed class TrayApp : ApplicationContext
             using var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
             var sz = g.MeasureString(text, font);
             g.DrawString(text, font, Brushes.White, (IconSize - sz.Width) / 2f, (IconSize - sz.Height) / 2f);
+
+            if (badge)
+            {
+                // Purple dot in the top-right corner: Ethernet link is slower than expected.
+                const int d = 14;
+                var r = new Rectangle(IconSize - d - 1, 0, d, d);
+                using var fill = new SolidBrush(AlertForm.LinkColor);
+                g.FillEllipse(fill, r);
+                using var ring = new Pen(Color.White, 2f);
+                g.DrawEllipse(ring, r);
+            }
         });
 
         var newIcon = Icon.FromHandle(newHandle);
@@ -365,6 +421,7 @@ public sealed class TrayApp : ApplicationContext
     protected override void ExitThreadCore()
     {
         _timer.Stop();
+        _link.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         _spinTimer.Stop();

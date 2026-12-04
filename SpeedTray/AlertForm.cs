@@ -6,20 +6,31 @@ namespace SpeedTray;
 /// </summary>
 public sealed class AlertForm : Form
 {
-    public enum Kind { Warning, Error, Info }
+    public enum Kind { Warning, Error, Info, Link }
+
+    /// <summary>A button on the popup. Clicking it runs the action and closes the popup.</summary>
+    public sealed record Action(string Label, System.Action OnClick);
 
     private static AlertForm? _current;
     private readonly System.Windows.Forms.Timer _closeTimer = new();
 
-    public event EventHandler? RunAgainClicked;
+    public static readonly Color LinkColor = Color.FromArgb(150, 90, 230);
 
-    private AlertForm(string title, string message, Kind kind, int autoCloseSeconds)
+    private AlertForm(string title, string message, Kind kind, int autoCloseSeconds, IReadOnlyList<Action> actions)
     {
         var accent = kind switch
         {
             Kind.Warning => Color.DarkOrange,
             Kind.Error => Color.Firebrick,
+            Kind.Link => LinkColor,
             _ => Color.SeaGreen,
+        };
+        var titleColor = kind switch
+        {
+            Kind.Warning => Color.Orange,
+            Kind.Error => Color.FromArgb(255, 110, 110),
+            Kind.Link => Color.FromArgb(190, 150, 255),
+            _ => Color.MediumSeaGreen,
         };
 
         FormBorderStyle = FormBorderStyle.None;
@@ -30,7 +41,7 @@ public sealed class AlertForm : Form
         ForeColor = Color.White;
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
-        ClientSize = new Size(340, 130);
+        ClientSize = new Size(380, 130);
         Padding = new Padding(0);
 
         var bar = new Panel { Dock = DockStyle.Left, Width = 8, BackColor = accent };
@@ -39,10 +50,10 @@ public sealed class AlertForm : Form
         {
             Text = title,
             Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-            ForeColor = accent == Color.Firebrick ? Color.FromArgb(255, 110, 110) : accent == Color.DarkOrange ? Color.Orange : Color.MediumSeaGreen,
+            ForeColor = titleColor,
             AutoSize = false,
             Location = new Point(20, 10),
-            Size = new Size(280, 26),
+            Size = new Size(320, 26),
         };
         var msgLbl = new Label
         {
@@ -50,7 +61,7 @@ public sealed class AlertForm : Form
             Font = new Font("Segoe UI", 9.5f),
             AutoSize = false,
             Location = new Point(20, 38),
-            Size = new Size(310, 54),
+            Size = new Size(350, 54),
         };
         var close = new Label
         {
@@ -58,38 +69,42 @@ public sealed class AlertForm : Form
             Font = new Font("Segoe UI", 11f),
             ForeColor = Color.Gray,
             AutoSize = true,
-            Location = new Point(312, 8),
+            Location = new Point(352, 8),
             Cursor = Cursors.Hand,
         };
         close.Click += (_, _) => Close();
 
-        var runAgain = new Button
+        var buttons = new FlowLayoutPanel
         {
-            Text = "Test again",
-            FlatStyle = FlatStyle.Flat,
-            ForeColor = Color.White,
-            BackColor = Color.FromArgb(55, 55, 55),
-            Location = new Point(20, 96),
-            Size = new Size(100, 26),
-            Cursor = Cursors.Hand,
+            Location = new Point(17, 94),
+            Size = new Size(355, 32),
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.Transparent,
         };
-        runAgain.FlatAppearance.BorderColor = Color.FromArgb(80, 80, 80);
-        runAgain.Click += (_, _) => { RunAgainClicked?.Invoke(this, EventArgs.Empty); Close(); };
-
-        var dismiss = new Button
+        Button MakeButton(string text, System.Action onClick, bool primary)
         {
-            Text = "Dismiss",
-            FlatStyle = FlatStyle.Flat,
-            ForeColor = Color.White,
-            BackColor = Color.FromArgb(55, 55, 55),
-            Location = new Point(128, 96),
-            Size = new Size(80, 26),
-            Cursor = Cursors.Hand,
-        };
-        dismiss.FlatAppearance.BorderColor = Color.FromArgb(80, 80, 80);
-        dismiss.Click += (_, _) => Close();
+            var b = new Button
+            {
+                Text = text,
+                FlatStyle = FlatStyle.Flat,
+                ForeColor = Color.White,
+                BackColor = primary ? Color.FromArgb(70, 70, 70) : Color.FromArgb(50, 50, 50),
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(6, 0, 6, 0),
+                Height = 26,
+                Cursor = Cursors.Hand,
+            };
+            b.FlatAppearance.BorderColor = primary ? accent : Color.FromArgb(80, 80, 80);
+            b.Click += (_, _) => { Close(); onClick(); };
+            return b;
+        }
+        for (int i = 0; i < actions.Count; i++)
+            buttons.Controls.Add(MakeButton(actions[i].Label, actions[i].OnClick, primary: i == 0));
+        buttons.Controls.Add(MakeButton("Dismiss", () => { }, primary: false));
 
-        Controls.AddRange(new Control[] { titleLbl, msgLbl, close, runAgain, dismiss, bar });
+        Controls.AddRange(new Control[] { titleLbl, msgLbl, close, buttons, bar });
 
         if (autoCloseSeconds > 0)
         {
@@ -136,10 +151,10 @@ public sealed class AlertForm : Form
     }
 
     /// <summary>Shows a popup, replacing any popup that is still open.</summary>
-    public static AlertForm Show(string title, string message, Kind kind, int autoCloseSeconds)
+    public static AlertForm Show(string title, string message, Kind kind, int autoCloseSeconds, params Action[] actions)
     {
         _current?.Close();
-        var f = new AlertForm(title, message, kind, autoCloseSeconds);
+        var f = new AlertForm(title, message, kind, autoCloseSeconds, actions);
         _current = f;
         f.Show();
         return f;
